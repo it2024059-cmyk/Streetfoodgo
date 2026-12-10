@@ -1,7 +1,5 @@
 package gr.hua.streetfoodgo.domain;
 
-package gr.hua.streetfoodgo.domain;
-
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 
