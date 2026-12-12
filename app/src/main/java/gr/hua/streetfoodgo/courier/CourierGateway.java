@@ -7,5 +7,5 @@ public interface CourierGateway {
     Availability areaAvailability(String area);
 
     //Αιτημα για αναθεση παραδοσης
-    DeliveryInfo requestDelivery(String idKey, CourierGateway info);
+    DeliveryInfo requestDelivery(String idKey, CreateDeliveryRequest info);
 }
