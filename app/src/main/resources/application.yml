@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: streetfoodgo
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+
+courier:
+  base-url: http://localhost:8081
+  api-token: streetfoodgo-secret-token
+  connect-timeout-ms: 1000
+  read-timeout-ms: 2000
+  max-attempts: 3
+  retry-backoff-ms: 300
