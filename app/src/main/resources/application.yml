@@ -16,4 +16,4 @@ courier:
   connect-timeout-ms: 1000
   read-timeout-ms: 2000
   max-attempts: 3
-  retry-backoff-ms: 300
+  retry-backoff: 300

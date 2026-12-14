@@ -1,22 +1,22 @@
 package gr.hua.streetfoodgo.courier;
 
+import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.web.client.ResourceAccessException;
-import org.springframework.web.client.RestClient;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpServerErrorException;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
-import org.springframework.http.MediaType;
-import org.slf4j.Logger;
-import java.util.function.Supplier;
-import org.slf4j.LoggerFactory;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
+import java.io.IOException;
 import java.time.Duration;
-
+import java.util.function.Supplier;
 
 @Component
-
 public class CourierAdapter implements CourierGateway {
 
     private final RestClient client;
@@ -25,10 +25,10 @@ public class CourierAdapter implements CourierGateway {
 
     //Μεγιστος αριθμος προσπαθειων
     private final int maxAttempts;
-    //Χρονος αναμονης μετα απο καθε προσοαθεια, μεγαλωνει με καθε προσπαθεια
+    //Χρονος αναμονης μετα απο καθε προσπαθεια, μεγαλωνει με καθε προσπαθεια
     private final long backoffMs;
 
-    //Αρχικοποιηση Http client για να επικοινωνει με courier με timouts και token
+    //Αρχικοποιηση Http client για να επικοινωνει με courier με timeouts και token
     public CourierAdapter(
         @Value("${courier.base-url}") String url,
         @Value("${courier.api-token}") String apiToken,
@@ -46,7 +46,7 @@ public class CourierAdapter implements CourierGateway {
         //Ορισμος μεγιστου χρονου αναμονης απαντησης
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeout));
 
-        //Δημιουργεια RestClient με το url και τα timeouts
+        //Δημιουργια RestClient με το url και τα timeouts
         this.client = RestClient.builder()
                 .baseUrl(url).requestFactory(requestFactory).build();
         this.token = apiToken;
@@ -58,53 +58,48 @@ public class CourierAdapter implements CourierGateway {
     @Override
     //Ψαχνει αν υπαρχει διαθεσιμος οδηγος στην περιοχη
     public Availability areaAvailability(String area) {
-        try {
-            return withRetry("Get availability", () ->
-                    this.client.get()
-                    .uri("/api/drivers/availability?area={area}", area)
-                    .retrieve()
-                    .body(Availability.class));
-        } catch (ResourceAccessException | HttpServerErrorException e) {
-
-            //Ο courier δεν ειναι διαθεσιμος
-            throw new UnavailableCourier("courier is currently unavailable", e);
-        }
+        return withRetry("Get availability", () ->
+                this.client.get()
+                        .uri("/api/drivers/availability?area={area}", area)
+                        .retrieve()
+                        .body(Availability.class));
     }
+
     @Override
     //Ζητα να αναθεσει παραδοση
     //Με το idKey αποτρεπουμε την δημιουργια δευτερης παραδοσης οταν γινεται επαναληψη
     public DeliveryInfo requestDelivery(String idKey, CreateDeliveryRequest info) {
-        try {
-            return withRetry("Post delivery", () ->
-                    this.client.post()
-                    .uri("/api/deliveries")
-                    .header("Authorization", "Bearer " + this.token)
-                    .header("Idempotency-Key", idKey)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(info)
-                    .retrieve()
-                    .body(DeliveryInfo.class));
-        } catch (ResourceAccessException | HttpServerErrorException e) {
-            throw new UnavailableCourier("courier is currently unavailable", e);
-        }
+        return withRetry("Post delivery", () ->
+                this.client.post()
+                        .uri("/api/deliveries")
+                        .header("Authorization", "Bearer " + this.token)
+                        .header("Idempotency-Key", idKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(info)
+                        .retrieve()
+                        .body(DeliveryInfo.class));
     }
 
+    //Εκτελει την κληση και, αν αποτυχει με προσωρινο προβλημα, την ξαναδοκιμαζει
     private <T> T withRetry(String action, Supplier<T> call) {
 
-        //Καραταει το τελευταιο Error
+        //Κραταει το τελευταιο σφαλμα
         RuntimeException lastError = null;
 
-        for(int attempt = 1; attempt <= this.maxAttempts; attempt++) {
-            //Αν πετυχει επιστρεφει αμεσως την μεθοδο
-            try{
+        for (int attempt = 1; attempt <= this.maxAttempts; attempt++) {
+            try {
+                //Αν πετυχει, επιστρεφει αμεσως το αποτελεσμα
                 return call.get();
 
-            //Αν αποτυχει με σφαλμα δικτυου η timeout η σφαλμα 5χχ την ξανα δοκιμαζει
-            } catch (ResourceAccessException | HttpServerErrorException e) {
+            } catch (RestClientException e) {
+                //Σφαλματα που δεν αξιζει να ξαναδοκιμαστουν (π.χ. 4xx) πεταγονται αμεσως
+                if (!isTransient(e)) {
+                    throw e;
+                }
                 lastError = e;
                 logger.warn("{}: attempt {} from {} failed: {}", action, attempt, this.maxAttempts, e.getMessage());
 
-                //Περιμενει πριν την επομενη προσπαθεια
+                //Περιμενει πριν την επομενη προσπαθεια (οχι μετα την τελευταια)
                 if (attempt < this.maxAttempts) {
                     try {
                         Thread.sleep(this.backoffMs * attempt);
@@ -114,9 +109,19 @@ public class CourierAdapter implements CourierGateway {
                 }
             }
         }
-        //Αν ο βροχος τελειωσει με επιτυχια
+        //Αν εξαντληθηκαν ολες οι προσπαθειες
         throw new UnavailableCourier("Courier is unavailable right now after " + this.maxAttempts + " attempts", lastError);
-
     }
 
+    //Προσωρινο προβλημα: 5xx ή προβλημα δικτυου (timeout, αποτυχια συνδεσης). Τα 4xx οχι,
+    //γιατι το ιδιο αιτημα θα αποτυχει ξανα.
+    private boolean isTransient(RestClientException e) {
+        if (e instanceof HttpServerErrorException) {
+            return true;
+        }
+        if (e instanceof RestClientResponseException) {
+            return false;
+        }
+        return e instanceof ResourceAccessException || e.getCause() instanceof IOException;
+    }
 }
